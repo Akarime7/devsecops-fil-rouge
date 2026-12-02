@@ -1,42 +1,50 @@
-name: CI
+name: ci
 
 on:
-  pull_request_target:
-    types: [opened, synchronize]
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
 
-permissions: write-all
-
-env:
-  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+permissions:
+  contents: read
 
 jobs:
-  build:
+  security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - name: Checkout
+        uses: actions/checkout@SHA_CHECKOUT # v4.2.2
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Annonce
-        run: echo "Build de la PR ${{ github.event.pull_request.title }}"
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@SHA_GITLEAKS # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: tj-actions/changed-files@v45
-
-      - name: Installer l'outil de lint
-        run: curl -sSL https://example.com/install-lint.sh | bash
-
-      - name: Debug
+      - name: Semgrep
         run: |
-          env
-          echo "$AWS_SECRET_ACCESS_KEY" | base64 | base64
+          docker run --rm -v "$PWD:/src" semgrep/semgrep:latest \
+            semgrep scan --config p/default --error /src
+
+      - name: Trivy
+        uses: aquasecurity/trivy-action@SHA_TRIVY # 0.28.0
+        with:
+          scan-type: fs
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@SHA_CHECKOUT # v4.2.2
+        with:
+          persist-credentials: false
 
       - name: Tests
-        run: pip install -r app/requirements.txt && python -m pytest || true
-
-      - name: Build et push
         run: |
-          docker build -t ${{ secrets.DOCKERHUB_USER }}/cantine:latest .
-          echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u ${{ secrets.DOCKERHUB_USER }} --password-stdin
-          docker push ${{ secrets.DOCKERHUB_USER }}/cantine:latest
+          pip install -r app/requirements.txt
+          python -m pytest
